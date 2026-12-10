@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>omarcncpro</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--tx:#1b1f24;--mut:#6a7280;--ac:#e8590c;--bd:#d5d9e0;--grid:#e3e6eb;--sh:#1971c2;--tp:#e8590c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171c;--card:#1f242c;--tx:#e8eaed;--mut:#98a1b0;--bd:#343b46;--grid:#2a303a;--sh:#74c0fc;--tp:#ff922b}}
+:root[data-theme="dark"]{--bg:#14171c;--card:#1f242c;--tx:#e8eaed;--mut:#98a1b0;--bd:#343b46;--grid:#2a303a;--sh:#74c0fc;--tp:#ff922b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;font-size:15px}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px}
+h1{font-size:18px;margin:0}h1 span{color:var(--ac)}
+.sub{font-size:12px;color:var(--mut)}
+main{padding:0 12px 24px;max-width:760px;margin:auto}
+#cv{width:100%;display:block;background:var(--card);border:1px solid var(--bd);border-radius:10px;touch-action:none}
+.row{display:flex;gap:6px;overflow-x:auto;padding:10px 0}
+button{font:inherit;background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:10px;padding:9px 12px;white-space:nowrap;cursor:pointer}
+button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+button.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-top:10px}
+.card h2{font-size:15px;margin:0 0 8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+input,select,textarea{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px;width:100%}
+textarea{height:200px;font-family:ui-monospace,Menlo,monospace;font-size:12px;direction:ltr;text-align:left}
+#st{font-size:12px;color:var(--mut);margin-top:6px}
+</style>
+</head>
+<body>
+<header><h1>omar<span>cnc</span>pro</h1><div class="sub" id="info"></div></header>
+<main>
+<canvas id="cv"></canvas>
+<div class="row" id="tools">
+<button data-t="line" class="on">خط</button><button data-t="poly">متعدد الخطوط</button><button data-t="rect">مستطيل</button><button data-t="circ">دائرة</button>
+<button id="fin">إنهاء</button><button id="undo">تراجع</button><button id="clr">مسح</button>
+</div>
+<div class="card"><h2>الخامة والأداة</h2>
+<div class="grid">
+<label>عرض الخامة (مم)<input id="mw" type="number" value="3000"></label>
+<label>ارتفاع الخامة (مم)<input id="mh" type="number" value="1600"></label>
+<label>قطر الأداة (مم)<input id="td" type="number" value="6" step="0.1"></label>
+<label>العمق الكلي (مم)<input id="dp" type="number" value="6" step="0.1"></label>
+<label>عمق كل تمريرة (مم)<input id="pp" type="number" value="2" step="0.1"></label>
+<label>التقدم الجانبي %<input id="so" type="number" value="40"></label>
+<label>سرعة القطع (مم/د)<input id="fd" type="number" value="1200"></label>
+<label>سرعة الغطس (مم/د)<input id="pf" type="number" value="400"></label>
+<label>الارتفاع الآمن (مم)<input id="sz" type="number" value="5"></label>
+<label>دوران المغزل<input id="rp" type="number" value="18000"></label>
+</div>
+<label style="margin-top:8px">نوع المسار
+<select id="mode"><option value="on">على الخط</option><option value="out">خارجي</option><option value="in">داخلي</option><option value="pk">تفريغ (Pocket)</option></select></label>
+</div>
+<div class="row"><button class="pri" id="gen">توليد المسارات وG-code</button><button id="cp">نسخ الكود</button></div>
+<textarea id="out" readonly placeholder="سيظهر كود G-code هنا"></textarea>
+<div id="st"></div>
+</main>
+<script>
+(function(){
+var cv=document.getElementById('cv'),cx=cv.getContext('2d'),$=function(i){return document.getElementById(i)};
+var shapes=[],paths=[],tool='line',tmp=null,poly=[],sc=1;
+function V(i){return parseFloat($(i).value)||0}
+function size(){var w=V('mw')||300,h=V('mh')||200;var cw=cv.parentElement.clientWidth,r=window.devicePixelRatio||1;
+sc=cw/w;cv.style.height=(h*sc)+'px';cv.width=cw*r;cv.height=h*sc*r;cx.setTransform(r,0,0,r,0,0);$('info').textContent=w+'×'+h+' مم';draw()}
+function P(x,y){return [x*sc,cv.clientHeight-y*sc]}
+function W(e){var b=cv.getBoundingClientRect();return [Math.round((e.clientX-b.left)/sc),Math.round((cv.clientHeight-(e.clientY-b.top))/sc)]}
+function stroke(c,w,dash){cx.strokeStyle=c;cx.lineWidth=w;cx.setLineDash(dash||[]);cx.stroke()}
+function drawShape(s,c){cx.beginPath();
+if(s.t=='rect'){var a=P(s.x,s.y);cx.rect(a[0],a[1]-s.h*sc,s.w*sc,s.h*sc)}
+else if(s.t=='circ'){var a=P(s.cx,s.cy);cx.arc(a[0],a[1],s.r*sc,0,7)}
+else{s.pts.forEach(function(p,i){var q=P(p[0],p[1]);i?cx.lineTo(q[0],q[1]):cx.moveTo(q[0],q[1])})}
+stroke(c,2)}
+function draw(){var w=cv.clientWidth,h=cv.clientHeight;cx.clearRect(0,0,w,h);
+var st=getComputedStyle(document.documentElement),sh=st.getPropertyValue('--sh'),tp=st.getPropertyValue('--tp'),gr=st.getPropertyValue('--grid');
+var gs=sc*10<8?100:10;cx.beginPath();for(var x=0;x<=V('mw');x+=gs){var a=P(x,0);cx.moveTo(a[0],0);cx.lineTo(a[0],h)}
+for(var y=0;y<=V('mh');y+=gs){var b=P(0,y);cx.moveTo(0,b[1]);cx.lineTo(w,b[1])}stroke(gr,1);
+shapes.forEach(function(s){drawShape(s,sh)});if(tmp)drawShape(tmp,sh);
+if(poly.length)drawShape({t:'poly',pts:poly},sh);
+paths.forEach(function(p){cx.beginPath();if(p.t=='circ'){var a=P(p.cx,p.cy);cx.arc(a[0],a[1],p.r*sc,0,7)}else{p.pts.forEach(function(q,i){var z=P(q[0],q[1]);i?cx.lineTo(z[0],z[1]):cx.moveTo(z[0],z[1])})}stroke(tp,1.5,[5,3])})}
+function mk(a,b){if(tool=='line'||tool=='poly')return{t:'poly',pts:[a,b]};
+if(tool=='rect')return{t:'rect',x:Math.min(a[0],b[0]),y:Math.min(a[1],b[1]),w:Math.abs(a[0]-b[0]),h:Math.abs(a[1]-b[1])};
+return{t:'circ',cx:a[0],cy:a[1],r:Math.hypot(a[0]-b[0],a[1]-b[1])}}
+var start=null;
+cv.addEventListener('pointerdown',function(e){var p=W(e);
+if(tool=='poly'){poly.push(p);draw();return}
+start=p;cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',function(e){if(!start)return;tmp=mk(start,W(e));draw()});
+cv.addEventListener('pointerup',function(e){if(!start)return;var s=mk(start,W(e));start=null;tmp=null;
+var ok=s.t=='circ'?s.r>0:s.t=='rect'?(s.w>0&&s.h>0):(s.pts[0][0]!=s.pts[1][0]||s.pts[0][1]!=s.pts[1][1]);
+if(ok)shapes.push(s);draw()});
+document.querySelectorAll('[data-t]').forEach(function(b){b.onclick=function(){tool=b.dataset.t;poly=[];
+document.querySelectorAll('[data-t]').forEach(function(x){x.classList.toggle('on',x==b)})}});
+$('fin').onclick=function(){if(poly.length>1)shapes.push({t:'poly',pts:poly});poly=[];draw()};
+$('undo').onclick=function(){poly.length?poly.pop():shapes.pop();paths=[];draw()};
+$('clr').onclick=function(){shapes=[];paths=[];poly=[];$('out').value='';draw()};
+['mw','mh'].forEach(function(i){$(i).onchange=size});
+function rectPath(x,y,w,h){return{t:'poly',pts:[[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]]}}
+function toPaths(s,m,r,so){var o=[],d;
+if(s.t=='poly'){o.push({t:'poly',pts:s.pts});return o}
+if(m=='on'){if(s.t=='rect')o.push(rectPath(s.x,s.y,s.w,s.h));else o.push({t:'circ',cx:s.cx,cy:s.cy,r:s.r});return o}
+if(m=='out'||m=='in'){d=m=='out'?r:-r;
+if(s.t=='rect'){if(s.w+2*d>0&&s.h+2*d>0)o.push(rectPath(s.x-d,s.y-d,s.w+2*d,s.h+2*d))}
+else if(s.r+d>0)o.push({t:'circ',cx:s.cx,cy:s.cy,r:s.r+d});return o}
+var st=Math.max(0.1,2*r*so/100);
+if(s.t=='rect'){for(d=r;s.w-2*d>0&&s.h-2*d>0;d+=st)o.push(rectPath(s.x+d,s.y+d,s.w-2*d,s.h-2*d))}
+else{for(d=r;s.r-d>0;d+=st)o.push({t:'circ',cx:s.cx,cy:s.cy,r:s.r-d})}
+return o}
+function f(n){return (Math.round(n*1000)/1000).toString()}
+$('gen').onclick=function(){
+if(!shapes.length){$('st').textContent='ارسم شكلاً أولاً.';return}
+var r=V('td')/2,m=$('mode').value,so=V('so'),dp=V('dp'),pp=Math.max(0.1,V('pp')),fd=V('fd'),pf=V('pf'),sz=V('sz');
+paths=[];shapes.forEach(function(s){paths=paths.concat(toPaths(s,m,r,so))});
+var g=['(omarcncpro)','G21 G90 G17','M3 S'+V('rp'),'G0 Z'+f(sz)];
+paths.forEach(function(p){var n=Math.ceil(dp/pp-1e-9);
+for(var k=1;k<=n;k++){var z=-Math.min(k*pp,dp);
+if(p.t=='circ'){g.push('G0 X'+f(p.cx+p.r)+' Y'+f(p.cy),'G1 Z'+f(z)+' F'+pf,'G2 X'+f(p.cx+p.r)+' Y'+f(p.cy)+' I'+f(-p.r)+' J0 F'+fd)}
+else{g.push('G0 X'+f(p.pts[0][0])+' Y'+f(p.pts[0][1]),'G1 Z'+f(z)+' F'+pf);
+for(var i=1;i<p.pts.length;i++)g.push('G1 X'+f(p.pts[i][0])+' Y'+f(p.pts[i][1])+(i==1?' F'+fd:''))}
+g.push('G0 Z'+f(sz))}});
+g.push('M5','G0 X0 Y0','M30');
+$('out').value=g.join('\n');$('st').textContent='تم توليد '+paths.length+' مسار، '+g.length+' سطر. تحقق من الكود في محاكي قبل التشغيل على الآلة.';draw()};
+$('cp').onclick=function(){var t=$('out');if(!t.value)return;t.select();
+try{navigator.clipboard.writeText(t.value).then(function(){$('st').textContent='تم النسخ.'},function(){document.execCommand('copy');$('st').textContent='تم النسخ.'})}catch(e){document.execCommand('copy');$('st').textContent='تم النسخ.'}};
+window.addEventListener('resize',size);size();
+})();
+</script>
+</body>
+</html>
