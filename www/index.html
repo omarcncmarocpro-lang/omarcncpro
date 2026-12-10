@@ -1,0 +1,260 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>OMAR CNC PRO V2</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#111820;color:#eee;font-family:Arial,sans-serif}
+header{padding:15px;background:#19232e;display:flex;justify-content:space-between;align-items:center}
+h2{margin:0;color:#42c9a5;font-size:20px}
+main{padding:10px;max-width:900px;margin:auto}
+.panel{background:#202c38;border:1px solid #344454;border-radius:12px;padding:10px;margin-bottom:10px}
+.tools{display:flex;gap:7px;flex-wrap:wrap}
+button,.filebtn{background:#293b4b;color:white;border:1px solid #506477;border-radius:8px;padding:11px 13px;font-size:14px}
+button.active,button.primary{background:#079b78;border-color:#079b78}
+button:active{opacity:.7}
+canvas{width:100%;height:auto;display:block;background:#fff;border-radius:8px;touch-action:none}
+label{font-size:12px;color:#b8c6d2;display:block;margin:7px 0}
+input,select{width:100%;padding:9px;background:#111c27;color:white;border:1px solid #506477;border-radius:7px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.status{font-size:12px;color:#42c9a5;padding:6px}
+input[type=color]{height:40px;padding:3px}
+</style>
+</head>
+<body>
+<header>
+<h2>OMAR CNC PRO <small>V2</small></h2>
+<span>تصميم CNC</span>
+</header>
+<main>
+<div class="panel">
+<strong>1 - تحميل صورة</strong>
+<div class="tools" style="margin-top:9px">
+<label class="filebtn">اختيار صورة
+<input id="imageFile" type="file" accept="image/*" hidden>
+</label>
+<button id="removeImage">حذف الصورة</button>
+</div>
+<label>شفافية الصورة</label>
+<input id="opacity" type="range" min="0" max="100" value="55">
+</div>
+
+<div class="panel">
+<strong>2 - أدوات الرسم</strong>
+<div class="tools" style="margin-top:9px">
+<button data-tool="select" class="active">تحديد</button>
+<button data-tool="line">خط</button>
+<button data-tool="rect">مستطيل</button>
+<button data-tool="circle">دائرة</button>
+<button data-tool="poly">متعدد الخطوط</button>
+<button id="finish">إنهاء المسار</button>
+<button id="undo">تراجع</button>
+<button id="clear">مسح الرسم</button>
+</div>
+<div class="grid">
+<div><label>لون الرسم</label><input id="color" type="color" value="#111111"></div>
+<div><label>سُمك الخط</label><input id="stroke" type="number" value="2" min="1" max="30"></div>
+</div>
+</div>
+
+<div class="panel">
+<strong>3 - مساحة التصميم</strong>
+<canvas id="cv" width="1000" height="650"></canvas>
+<div class="status" id="status">جاهز للرسم - اختر أداة وابدأ</div>
+</div>
+
+<div class="panel">
+<strong>4 - إعدادات CNC</strong>
+<div class="grid">
+<label>عرض الخامة (مم)<input id="mw" type="number" value="300"></label>
+<label>ارتفاع الخامة (مم)<input id="mh" type="number" value="200"></label>
+<label>عمق القطع (مم)<input id="depth" type="number" value="6" step="0.5"></label>
+<label>ارتفاع الأمان (مم)<input id="safe" type="number" value="5"></label>
+<label>سرعة القطع<input id="feed" type="number" value="1200"></label>
+<label>سرعة الغطس<input id="plunge" type="number" value="400"></label>
+</div>
+<label>نوع المسار</label>
+<select id="mode">
+<option value="out">خارجي</option>
+<option value="in">داخلي</option>
+<option value="on">على الخط</option>
+</select>
+<div class="tools" style="margin-top:12px">
+<button class="primary" id="generate">توليد G-code</button>
+<button id="svg">تصدير SVG</button>
+<button id="png">حفظ PNG</button>
+<button id="copy">نسخ G-code</button>
+<button id="download">تحميل G-code</button>
+</div>
+<textarea id="output" rows="9" placeholder="G-code سيظهر هنا..." style="width:100%;margin-top:10px;background:#101820;color:#a5f3d5;padding:10px;direction:ltr"></textarea>
+</div>
+<div class="status">OMAR CNC PRO V2 - نسخة تجريبية للرسم وتوليد المسارات</div>
+</main>
+
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const canvas=$('cv'),ctx=canvas.getContext('2d');
+let shapes=[],tool='select',start=null,current=null,poly=[],image=null;
+let opacity=.55,undoStack=[];
+
+function saveUndo(){
+ undoStack.push(JSON.stringify(shapes));
+ if(undoStack.length>40)undoStack.shift();
+}
+function redraw(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+ if(image){
+  ctx.save();ctx.globalAlpha=opacity;
+  let scale=Math.min(canvas.width/image.width,canvas.height/image.height);
+  let w=image.width*scale,h=image.height*scale;
+  ctx.drawImage(image,(canvas.width-w)/2,(canvas.height-h)/2,w,h);
+  ctx.restore();
+ }
+ shapes.forEach(s=>drawShape(s));
+ if(current)drawShape(current);
+ if(poly.length){
+  ctx.strokeStyle=$('color').value;ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(poly[0].x,poly[0].y);
+  poly.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));ctx.stroke();
+ }
+}
+function drawShape(s){
+ ctx.strokeStyle=s.color||'#111';
+ ctx.lineWidth=s.width||2;
+ ctx.lineCap='round';ctx.lineJoin='round';
+ ctx.beginPath();
+ if(s.type==='line'){
+  ctx.moveTo(s.x1,s.y1);ctx.lineTo(s.x2,s.y2);
+ }else if(s.type==='rect'){
+  ctx.rect(Math.min(s.x1,s.x2),Math.min(s.y1,s.y2),Math.abs(s.x2-s.x1),Math.abs(s.y2-s.y1));
+ }else if(s.type==='circle'){
+  let r=Math.hypot(s.x2-s.x1,s.y2-s.y1);
+  ctx.arc(s.x1,s.y1,r,0,Math.PI*2);
+ }else if(s.type==='poly'){
+  if(s.points.length){ctx.moveTo(s.points[0].x,s.points[0].y);s.points.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));}
+ }
+ ctx.stroke();
+}
+function pos(e){
+ const r=canvas.getBoundingClientRect();
+ return {x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};
+}
+document.querySelectorAll('[data-tool]').forEach(b=>{
+ b.onclick=()=>{
+  tool=b.dataset.tool;
+  document.querySelectorAll('[data-tool]').forEach(x=>x.classList.toggle('active',x===b));
+  $('status').textContent='الأداة المختارة: '+b.textContent;
+ };
+});
+canvas.addEventListener('pointerdown',e=>{
+ e.preventDefault();canvas.setPointerCapture(e.pointerId);
+ let p=pos(e);
+ if(tool==='select'){return;}
+ if(tool==='poly'){poly.push(p);redraw();return;}
+ start=p;current={type:tool,x1:p.x,y1:p.y,x2:p.x,y2:p.y,color:$('color').value,width:+$('stroke').value};
+});
+canvas.addEventListener('pointermove',e=>{
+ if(!start)return;
+ let p=pos(e);current.x2=p.x;current.y2=p.y;redraw();
+});
+canvas.addEventListener('pointerup',()=>{
+ if(!current)return;
+ saveUndo();shapes.push(current);current=null;start=null;redraw();
+ $('status').textContent='تمت إضافة الشكل';
+});
+$('finish').onclick=()=>{
+ if(poly.length>1){
+  saveUndo();shapes.push({type:'poly',points:poly.slice(),color:$('color').value,width:+$('stroke').value});
+ }
+ poly=[];redraw();
+};
+$('undo').onclick=()=>{
+ if(undoStack.length){shapes=JSON.parse(undoStack.pop());redraw();}
+ else if(poly.length){poly.pop();redraw();}
+};
+$('clear').onclick=()=>{
+ if(confirm('مسح جميع الرسومات؟')){saveUndo();shapes=[];poly=[];redraw();}
+};
+$('imageFile').onchange=e=>{
+ let file=e.target.files[0];if(!file)return;
+ let reader=new FileReader();
+ reader.onload=()=>{
+  let im=new Image();
+  im.onload=()=>{image=im;redraw();$('status').textContent='تم تحميل الصورة';};
+  im.src=reader.result;
+ };
+ reader.readAsDataURL(file);
+};
+$('removeImage').onclick=()=>{image=null;redraw();};
+$('opacity').oninput=e=>{opacity=e.target.value/100;redraw();};
+
+function paths(){
+ let sx=+$('mw').value/canvas.width;
+ let sy=+$('mh').value/canvas.height;
+ return shapes.map(s=>{
+  let cv=p=>({x:p.x*sx,y:p.y*sy});
+  if(s.type==='line')return [cv({x:s.x1,y:s.y1}),cv({x:s.x2,y:s.y2})];
+  if(s.type==='rect'){
+   let x=Math.min(s.x1,s.x2),y=Math.min(s.y1,s.y2);
+   let w=Math.abs(s.x2-s.x1),h=Math.abs(s.y2-s.y1);
+   return [cv({x,y}),cv({x:x+w,y}),cv({x:x+w,y:y+h}),cv({x,y:y+h}),cv({x,y})];
+  }
+  if(s.type==='circle'){
+   let r=Math.hypot(s.x2-s.x1,s.y2-s.y1);
+   let pts=[];
+   for(let i=0;i<=64;i++){let a=i*Math.PI*2/64;pts.push(cv({x:s.x1+r*Math.cos(a),y:s.y1+r*Math.sin(a)}));}
+   return pts;
+  }
+  if(s.type==='poly')return s.points.map(cv);
+  return [];
+ }).filter(p=>p.length>1);
+}
+function n(v){return (Math.round(v*1000)/1000).toString();}
+$('generate').onclick=()=>{
+ if(!shapes.length){alert('ارسم شكلا أولا');return;}
+ let depth=Math.abs(+$('depth').value),safe=+$('safe').value;
+ let feed=+$('feed').value,plunge=+$('plunge').value;
+ let out=['(OMAR CNC PRO V2)','G21 G90 G17','G54','G94','G0 Z'+n(safe)];
+ let all=paths();
+ all.forEach(p=>{
+  out.push('G0 X'+n(p[0].x)+' Y'+n(p[0].y));
+  out.push('G1 Z-'+n(depth)+' F'+n(plunge));
+  for(let i=1;i<p.length;i++)out.push('G1 X'+n(p[i].x)+' Y'+n(p[i].y)+' F'+n(feed));
+  out.push('G0 Z'+n(safe));
+ });
+ out.push('M5','G0 X0 Y0','M30');
+ $('output').value=out.join('\n');
+ $('status').textContent='تم توليد G-code';
+};
+function download(name,data,type){
+ let blob=new Blob([data],{type});
+ let a=document.createElement('a');a.href=URL.createObjectURL(blob);
+ a.download=name;a.click();URL.revokeObjectURL(a.href);
+}
+$('download').onclick=()=>{
+ if(!$('output').value){alert('ولد G-code أولا');return;}
+ download('omarcncpro.nc',$('output').value,'text/plain');
+};
+$('copy').onclick=async()=>{
+ if(!$('output').value)return alert('ولد G-code أولا');
+ try{await navigator.clipboard.writeText($('output').value);alert('تم النسخ');}
+ catch(e){$('output').select();document.execCommand('copy');alert('تم النسخ');}
+};
+$('svg').onclick=()=>{
+ let p=paths(),svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+$('mw').value+'mm" height="'+$('mh').value+'mm" viewBox="0 0 '+$('mw').value+' '+$('mh').value+'">';
+ p.forEach(a=>{svg+='<polyline fill="none" stroke="black" stroke-width="0.3" points="'+a.map(v=>n(v.x)+','+n(v.y)).join(' ')+'"/>';});
+ svg+='</svg>';download('omarcncpro.svg',svg,'image/svg+xml');
+};
+$('png').onclick=()=>{
+ let a=document.createElement('a');a.download='omarcncpro.png';a.href=canvas.toDataURL('image/png');a.click();
+};
+redraw();
+})();
+</script>
+</body>
+</html>
